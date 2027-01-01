@@ -32,3 +32,17 @@ test('image additions are exactly openssh-client and rsync', () => {
   assert.match(design, /`openssh-client`/);
   assert.match(design, /`rsync`/);
 });
+
+test('design carries a decision record with the reasoning behind each choice', () => {
+  assert.match(design, /## Decision record/);
+  // The owner's own words are the alignment material for implementers.
+  assert.match(design, /masters of the world/);
+  assert.match(design, /just do the SSH command/);
+  assert.match(design, /rootless user namespace/);
+});
+
+test('design gives implementers a tie-breaker for gaps', () => {
+  assert.match(design, /The test for a close call/);
+  assert.match(design, /Does it require the host to change\?/);
+  assert.match(design, /present an identity/);
+});

@@ -142,6 +142,154 @@ Verified on a scratch account: sshd accepts **root-owned** keys and only rejects
 group/world-**writable** ones, so both the system-level file and a root-owned
 `~/.ssh/authorized_keys` work.
 
+## Decision record — why, in the owner's terms
+
+Every decision above was argued out on 2027-01-01. This section records the
+reasoning, with short verbatim fragments of what the owner said, so that whoever
+implements this can fill a gap **in the same direction** instead of guessing.
+Where a fragment is quoted, it is the owner's own words from that discussion.
+
+### Why the accounts live in the container, not on the host
+
+> *"I don't think we should demand that a host system behave in a specific way
+> regarding SSH... we're not the masters of the world and we're not supposed to
+> be telling the users how to admin their own systems."*
+
+So: Kikx configures nothing on a host. No sshd changes, no `authorized_keys`
+relocation, no daemon. The container is ours to shape; the host is theirs.
+
+> *"If the bot can reach the host account, then the host admin has done the
+> proper thing, and hopefully the host admin is smart enough not to do anything
+> stupid."*
+
+So: once a key is authorised, that grant is the host administrator's decision and
+their risk. We document the consequence once, at the moment it matters, and do
+not police it.
+
+### Why one image, and where the "open" path went
+
+> *"I don't think we need two Docker images... the Open System pathway, it will
+> just be direct Node and database."*
+
+Early in the discussion there were two images (open and confined). The owner
+collapsed them: **the image is always confined; "open" means no container at
+all.** That is why this plugin must not change host-mode behaviour — host mode
+*is* the open path, and it must keep working exactly as it does today.
+
+> *"Kikx itself, when run on a host system, needs to operate the same way it does
+> right now. It won't be creating user accounts, it won't be having any account
+> mappings, it won't need all this SSH stuff."*
+
+### Why the pool is pre-provisioned
+
+A container running unprivileged cannot `useradd`, and the alternative — running
+the container as root so it can — was rejected outright: it would undo the
+PUID mapping and every mounted file's ownership.
+
+> *"By default, when people install Kikx as an agent runner, I just want it to
+> work for them, and I don't want them to go to the trouble to set up user
+> accounts for all their bots."*
+
+So the image carries a uid pool and the plugin only assigns from it. Zero
+runtime privilege and zero setup.
+
+### Why the map is derivable, not stored
+
+The owner proposed naming accounts by bot ID rather than bot name, and then went
+further: derive the account from the ID instead of keeping a table.
+
+> *"Bot names change; there could be a potential for a naming collision... The
+> mapping doesn't need to be stored, it could just be a hash function."*
+
+Accepted in spirit, with one refinement: a bare hash gives a *name* but no
+durability, so the **bot ID is written into the account's GECOS comment**. The
+assignment is then derivable from the filesystem, survives a wiped home, and
+needs no second source of truth to drift.
+
+### Why the home is the credential store
+
+> *"Why not have the home folder as a credential store, and why not let the bot
+> manage its own keys? It might end up with multiple SSH keys for multiple
+> systems' accesses, and we might actually want that."*
+
+Agreed — and it removes a whole subsystem: no key table, no vault, no secret
+service. A key without a host grant is inert, so a leaked or backed-up private
+key is no more dangerous than the key in place, and revocation is deleting the
+line on the host.
+
+The one asymmetry kept deliberately: **the home lets a bot present an identity;
+it must not let a bot grant one.** A bot that could write its own key *and* have
+the host accept it automatically would turn its home into an escalation point.
+
+> *"The only way it could matter is if one bot added another bot's SSH key,
+> therefore granting it access automatically without the user's approval."*
+
+That is the accepted residual risk: cross-granting is inherent to giving a bot a
+shell on an account. What remains in our control is **attribution** — hence
+`0700` homes (so a bot can't read another's key and act as it, muddying logs) and
+bot IDs in key comments (so a revocation has a name to delete).
+
+### Why there is no `target` argument on the shell tool
+
+> *"If the bot wants to reach out to the host environment, it should just do the
+> SSH command necessary to do so... we already have a separation of concerns
+> there."*
+
+So exec always runs locally, as the bot's uid. Host access is an ordinary
+command, which also deleted four costs: a second layer of startup files, special
+handling of SSH exit 255, file-tool inconsistency, and any transport abstraction
+in core.
+
+### Why the file tools use `ssh://` instead of a mount
+
+> *"The bots can currently only read and write files through the read tool and
+> the write tool anyhow... why don't we just expose a path where those calls can
+> go to the host system?"*
+
+That removed the entire mount problem: no sshfs, no FUSE, no `/dev/fuse`, no
+`CAP_SYS_ADMIN` — the capability discussion closed itself. The remote path is
+resolved by the **host account's** permissions, so authority is exactly what the
+key already grants.
+
+> *"What would SSHFS be for anyhow? How would the user ever use it if they didn't
+> have the FUSE subsystem... which is exactly what we don't want to put in the
+> Docker image?"*
+
+Nothing. It was dropped, and the prohibition is stated in §5 so nobody
+reintroduces FUSE to "fix" a missing sshfs.
+
+### Why the image is rootless, and the container as a whole is the boundary
+
+> *"Can we use this rootless user namespace system... have Kikx run inside the
+> root space and have all the bots user accounts isolated?"*
+
+Yes, and that is the intended shape: Kikx is uid 0 **inside its own user
+namespace** — real power within the container, none on the host — and bots are
+non-root uids inside it. A compromised Kikx gets the container and nothing else.
+
+### Why we advise and do not enforce on the host
+
+> *"We should strongly caution and warn against having authorized keys in the
+> home folder... but I don't think we should demand that a certain setup happen
+> inside of Kikx, because we're not the masters of the world."*
+
+Hence §7: guidance in setup, docs and at the moment a key is authorised, with
+the verified snippet, and no requirement anywhere.
+
+### The test for a close call
+
+If an implementer hits a gap, these questions resolve it in the same direction:
+
+1. **Does it require the host to change?** Then it is guidance, not a feature.
+2. **Does it let a bot grant rather than present an identity?** Then it is wrong,
+   however convenient.
+3. **Does it add a capability to the container?** Only if there is no way to do
+   it with the privileges we already have — and "no way" has to be demonstrated.
+4. **Does it change host-mode Kikx?** Then it belongs behind a check that keeps
+   host mode byte-identical to today.
+5. **If it fails, does it fail loudly?** Silent degradation is how a bot ends up
+   believing it has an identity it does not have.
+
 ## Core dependency (the only core change)
 
 `LocalCommandExecutionService` calls `spawn()` with no `uid`/`gid`, and
