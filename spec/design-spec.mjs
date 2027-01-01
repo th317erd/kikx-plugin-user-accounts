@@ -61,3 +61,12 @@ test('prompt section is bounded by cost: no per-turn du, protected cache', () =>
 test('disk numbers must not be reported as a quota when they are a share', () => {
   assert.match(design, /must say which kind of number it is/);
 });
+
+test('the storage decision is closed, not left as options', () => {
+  assert.match(design, /### Decided/);
+  assert.match(design, /XFS project\s+quotas/);
+  assert.match(design, /ZFS `userquota@<uid>`/);
+  assert.match(design, /All bots: 34GB of 100GB pool used/);
+  // never claim a limit that is only a share
+  assert.match(design, /no number presented as a limit unless it is one/);
+});

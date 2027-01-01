@@ -339,9 +339,29 @@ design removed. A disk problem must not reopen the mount decision. (See §5.)
 quota belongs to the **host filesystem**, not to Docker. Document that rather
 than pretend the flag works.
 
-**Recommendation:** named volume from day one, quotas as host-filesystem
-configuration with a documented one-liner, and per-home usage reporting in the
-plugin.
+### Decided
+
+Approved by the owner 2027-01-01. Implement this, not the alternatives:
+
+1. A **named volume at `/home/bots`**, from day one.
+2. **Real per-bot quotas**, by either supported mechanism — **XFS project
+   quotas** on the bots volume, or **ZFS `userquota@<uid>`** on one dataset. Both
+   are host-filesystem configuration set once by the administrator, with a
+   documented one-liner; neither requires anything of the container.
+3. **Usage comes from a host-written status file** (one line per uid, refreshed on
+   a timer) that the plugin reads. This is what makes reporting O(1). The plugin
+   labels the source: `enforced by user quota` when the file carries a quota,
+   `advisory` when it does not. If no status file exists it may fall back to a
+   TTL-cached `du`, and must say so.
+4. **Prompt rendering is exactly three lines**, real numbers only:
+
+   ```
+   Disk: 8.9GB of 10GB allocated space used (89%).
+   All bots: 34GB of 100GB pool used.
+   Default per-bot allocation: 10GB, enforced by user quota.
+   ```
+
+   No invented figures, and no number presented as a limit unless it is one.
 
 ## Disk guidance: how a bot learns it is running out
 
@@ -457,8 +477,8 @@ nothing. A bot must never believe it has its own identity when it does not.
 
 1. **Pool size.** 64 uids is plenty for most installations; is a larger pool or a
    configurable range worth the image complexity?
-2. **Key rotation.** A rebuilt home yields a new key and every host authorisation
-   breaks. Persist `/home/bots`, or treat re-authorisation as part of rebuilding?
+2. ~~**Key rotation.**~~ **Resolved** by the named volume at `/home/bots`: a
+   persisted home keeps its keypair, so host authorisations survive a rebuild.
 3. **Cross-granting.** A bot authorised to a host account can add another bot's
    key there. Accepted as inherent to granting a shell; documented, not solved.
 4. **Windows host install** needs the shell-portability fix before per-bot startup
