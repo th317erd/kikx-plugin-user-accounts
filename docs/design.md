@@ -315,11 +315,20 @@ the image. Two consequences, both wanted:
 
 ### Bounding it
 
-| level | mechanism | trade-off |
+| option | gives | cost |
 | --- | --- | --- |
-| whole volume | XFS project quota, ZFS `quota=` on the dataset, or `--storage-opt size=` where the driver supports it (overlay2 on XFS with pquota, btrfs, zfs) | simple; one limit for all bots |
-| per bot | filesystem per-directory quotas (XFS projects, a ZFS dataset per bot) | precise; host-admin work |
-| visibility | the plugin reports `du` per home and warns past a threshold | no privileges, no quota machinery; catches "one bot cloned three monorepos" early |
+| **XFS project quota on `/home/bots`** | real per-directory hard limits; O(1) usage via `xfs_quota -c report` | host FS must be XFS with `prjquota`, or a dedicated XFS volume |
+| **ZFS user quotas** (`userquota@2001=10G` on one dataset) | per-uid hard limits; O(1) usage via `zfs userspace`; no per-bot datasets | needs ZFS, which the owner's hosts already run |
+| **Bind mount** | placement only — **no quota**; the limit still comes from the underlying filesystem | none, and it solves nothing on its own |
+| **Loopback file per bot** | exact per-bot size | **rejected**: mounting a loop needs `mount()` inside the container, i.e. `CAP_SYS_ADMIN`. Host-side works but brings per-bot loop devices, awkward backups and no snapshots |
+| whole-volume quota / `--storage-opt size=` | one limit for all bots | coarse |
+
+**Cheap reporting needs one small coupling.** Per-bot usage lives in the host's
+quota data, and `xfs_quota`/`zfs` are not inside the container. So the host writes
+usage to a **status file** (one line per uid, on a timer) which the container reads.
+Without that the plugin falls back to a TTL-cached `du`, which is the expensive
+thing the guidance exists to avoid. Writing a status file is host configuration —
+allowed, because the host admin owns host configuration.
 
 **Rejected: a loopback image per bot.** It would give a hard per-bot quota, but
 mounting it requires `mount()` in the container — precisely the capability this
