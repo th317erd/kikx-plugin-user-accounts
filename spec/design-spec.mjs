@@ -37,7 +37,7 @@ test('design carries a decision record with the reasoning behind each choice', (
   assert.match(design, /## Decision record/);
   // The owner's own words are the alignment material for implementers.
   assert.match(design, /masters of the world/);
-  assert.match(design, /just do the SSH command/);
+  assert.match(design, /SSH command necessary/);
   assert.match(design, /rootless user namespace/);
 });
 
