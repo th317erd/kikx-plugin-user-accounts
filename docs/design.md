@@ -290,6 +290,50 @@ If an implementer hits a gap, these questions resolve it in the same direction:
 5. **If it fails, does it fail loudly?** Silent degradation is how a bot ends up
    believing it has an identity it does not have.
 
+## Storage: where bot homes live, and how they are bounded
+
+Bots clone repositories and install toolchains, so a home is not a few kilobytes
+of key material — it is real disk. Three separate questions, deliberately kept
+separate.
+
+### Image size
+
+Pre-creating the homes at image build time costs **directories and inodes**, a
+few KB of metadata per home. Layers store file *content*, and empty directories
+cost essentially nothing. The image grows when repositories are written into the
+container's writable layer — not from the accounts. **Accounts do not bloat the
+image.**
+
+### Location: a named volume at `/home/bots`
+
+Everything a bot writes goes to the host filesystem through a volume, not into
+the image. Two consequences, both wanted:
+
+- the image stays slim regardless of what bots clone;
+- **homes survive container rebuilds** — which resolves open question 2 (key
+  rotation): a persisted home keeps its keypair, so host authorisations survive.
+
+### Bounding it
+
+| level | mechanism | trade-off |
+| --- | --- | --- |
+| whole volume | XFS project quota, ZFS `quota=` on the dataset, or `--storage-opt size=` where the driver supports it (overlay2 on XFS with pquota, btrfs, zfs) | simple; one limit for all bots |
+| per bot | filesystem per-directory quotas (XFS projects, a ZFS dataset per bot) | precise; host-admin work |
+| visibility | the plugin reports `du` per home and warns past a threshold | no privileges, no quota machinery; catches "one bot cloned three monorepos" early |
+
+**Rejected: a loopback image per bot.** It would give a hard per-bot quota, but
+mounting it requires `mount()` in the container — precisely the capability this
+design removed. A disk problem must not reopen the mount decision. (See §5.)
+
+**Rootless deployments:** storage lives under `~/.local/share/docker` and
+`--storage-opt size` is generally unavailable with fuse-overlayfs, so there the
+quota belongs to the **host filesystem**, not to Docker. Document that rather
+than pretend the flag works.
+
+**Recommendation:** named volume from day one, quotas as host-filesystem
+configuration with a documented one-liner, and per-home usage reporting in the
+plugin.
+
 ## Core dependency (the only core change)
 
 `LocalCommandExecutionService` calls `spawn()` with no `uid`/`gid`, and
