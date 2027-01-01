@@ -334,6 +334,74 @@ than pretend the flag works.
 configuration with a documented one-liner, and per-home usage reporting in the
 plugin.
 
+## Disk guidance: how a bot learns it is running out
+
+Agreed 2027-01-01. Soft guidance, never a hard wall — a bot stopped mid-task
+loses work it could have been warned about. Three surfaces, in ascending order of
+how reliably a bot will notice them.
+
+### 1. A disk tool
+
+Reports the bot's home: allocation, used, available, and the share of the pool.
+**It must say which kind of number it is** — an enforced filesystem quota, or a
+computed share of a shared volume, because `statvfs` on a volume describes the
+whole filesystem. Reporting a share as if it were a limit teaches bots something
+untrue.
+
+### 2. A shell function in the bot's own `.bashrc`
+
+Not a hijacked `df` binary. Replacing a system binary would make the container
+lie about itself to every script, installer and monitoring probe that parses
+`df`, permanently, to reach one reader — and it is bypassable anyway
+(`busybox df`, `os.statvfs`). A function in the bot's own startup file is
+visible, overridable, scoped to its interactive shell, and affects no binary
+anything else calls.
+
+### 3. A prompt section, so the bot never has to look
+
+The plugin contributes a **prompt section** rendered into the initial preamble and
+again after every compaction:
+
+```
+Disk: 89% of your allocated space in use (8.9G of 10G).
+```
+
+and, over the line:
+
+```
+WARNING: you are 542M over your allocated disk space. Clean up files you no
+longer need.
+```
+
+Compaction is exactly when a bot forgets, so that is where it must reappear.
+
+**Two engineering constraints, both learned the hard way elsewhere:**
+
+- **Do not `du` on every turn.** A full scan of a home holding cloned
+  repositories is expensive and would run constantly. Use the filesystem's own
+  accounting where it exists (XFS project quotas, ZFS `used`) — that is O(1) —
+  and otherwise cache a `du` with a TTL, refreshing on the same events that
+  rebuild the preamble.
+- **Protect the prompt cache.** A section whose text changes every turn
+  invalidates the cached prefix and costs far more than the information is worth.
+  Render the percentage in **coarse buckets** (whole percent, or 5% steps) and
+  keep the line's position stable, so the text changes only when the number
+  genuinely moves.
+
+### 4. In-band notices while working
+
+If a bot crosses a threshold *during* a session, a router message is cheaper than
+waiting for the next preamble: rate-limited to once per session per threshold, and
+escalating — a notice at 80%, a firmer one past 100%, and something an **operator**
+sees past 200%, because past a point a human has to act, not the bot.
+
+### The layer that is not guidance
+
+None of the above protects the host. A real filesystem quota (see "Storage") is
+the catastrophic limit: it is not there to discipline bots, it is there so one
+runaway clone cannot fill the machine. Guidance in-band for the bot; a ceiling at
+the operator level. Different jobs, both needed.
+
 ## Core dependency (the only core change)
 
 `LocalCommandExecutionService` calls `spawn()` with no `uid`/`gid`, and

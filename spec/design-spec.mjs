@@ -46,3 +46,18 @@ test('design gives implementers a tie-breaker for gaps', () => {
   assert.match(design, /Does it require the host to change\?/);
   assert.match(design, /present an identity/);
 });
+
+test('disk guidance stays guidance: no hijacked df, no hard wall', () => {
+  assert.match(design, /## Disk guidance/);
+  assert.match(design, /Not a hijacked `df` binary/);
+  assert.match(design, /never a hard wall/);
+});
+
+test('prompt section is bounded by cost: no per-turn du, protected cache', () => {
+  assert.match(design, /Do not `du` on every turn/);
+  assert.match(design, /Protect the prompt cache/);
+});
+
+test('disk numbers must not be reported as a quota when they are a share', () => {
+  assert.match(design, /must say which kind of number it is/);
+});
