@@ -1,0 +1,34 @@
+'use strict';
+
+// Specs for the design's invariants. They exist now, before the implementation,
+// so the first commit cannot quietly contradict the agreed design.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const design = await readFile(new URL('../docs/design.md', import.meta.url), 'utf8');
+
+test('design forbids re-introducing FUSE or CAP_SYS_ADMIN for sshfs', () => {
+  assert.match(design, /Do not add `\/dev\/fuse` or `CAP_SYS_ADMIN`/);
+  assert.match(design, /sshfs.*(removed|dropped)/is);
+});
+
+test('design keeps host access as ordinary SSH with no target argument', () => {
+  assert.match(design, /no `target` argument/is);
+  assert.match(design, /ssh <alias>|ssh host/);
+});
+
+test('design states that a host install is unchanged', () => {
+  assert.match(design, /Kikx itself must behave the same in host mode/is);
+});
+
+test('design names the only core dependency: an identity field', () => {
+  assert.match(design, /identity: \{ uid, gid \}/);
+});
+
+test('image additions are exactly openssh-client and rsync', () => {
+  assert.match(design, /exactly two packages/i);
+  assert.match(design, /`openssh-client`/);
+  assert.match(design, /`rsync`/);
+});

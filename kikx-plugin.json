@@ -1,0 +1,6 @@
+{
+  "name": "kikx-plugin-user-accounts",
+  "version": "0.1.0",
+  "description": "Per-bot Unix user accounts inside the Kikx container: identity, home, keys, and host access over SSH",
+  "kikxVersion": ">=0.1.0"
+}

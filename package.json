@@ -1,0 +1,11 @@
+{
+  "name": "kikx-plugin-user-accounts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-bot Unix user accounts for Kikx, container-only",
+  "scripts": {
+    "test": "node --test spec/*-spec.mjs"
+  },
+  "license": "MIT"
+}
