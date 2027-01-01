@@ -70,3 +70,15 @@ test('the storage decision is closed, not left as options', () => {
   // never claim a limit that is only a share
   assert.match(design, /no number presented as a limit unless it is one/);
 });
+
+test('the review findings are recorded and the dangerous ones are not lost', () => {
+  assert.match(design, /## Review findings/);
+  assert.match(design, /does not set `HOME`/);
+  assert.match(design, /birthday arithmetic/);
+  assert.match(design, /BatchMode yes/);
+  assert.match(design, /Reassignment can inherit credentials/i);
+});
+
+test('isolation is stated as between bots, not against Kikx', () => {
+  assert.match(design, /Kikx itself can read every home/);
+});

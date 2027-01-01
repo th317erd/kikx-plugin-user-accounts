@@ -37,14 +37,21 @@ second, looser container.
 
 ### 1. Identity is pre-provisioned, not created at runtime
 
-A container running as non-root cannot `useradd`. Accounts therefore exist at
-**image build time**: a uid pool (for example 2001–2064) with homes already
-present, and the plugin only **assigns** one to a bot. No runtime privilege, no
-root container.
+A container running as non-root cannot `useradd`. The **passwd entries** therefore
+exist at **image build time**: a uid pool (for example 2001–2064), and the plugin
+only **assigns** one to a bot. No runtime privilege, no root container.
 
+- **Homes are created at boot, not at build** (see review finding R1): a named
+  volume mounted at `/home/bots` is empty on first use and hides anything baked
+  into the image. The plugin creates and repairs homes as the container's uid 0,
+  then `chown`s each to its bot's uid.
 - Assignment must be **stable**: a bot keeps its uid across restarts.
-- The account carries the bot ID in its **GECOS comment**, so the mapping is
-  derivable from the filesystem rather than stored. No map table, no amnesia.
+- **uids are allocated, not hashed** (see R2): account names are hash-derived, but
+  a uid is taken by scanning existing homes for the highest in use and adding one,
+  so a 64-slot pool cannot collide by birthday arithmetic. Exhaustion fails loudly.
+- The account carries the bot ID in its **GECOS comment**, and the home records
+  both bot ID and uid, so the mapping is derivable from the filesystem rather than
+  stored. No map table, no amnesia.
 
 ### 2. The home is the identity
 
@@ -472,6 +479,106 @@ nothing. A bot must never believe it has its own identity when it does not.
    user, everything else behaves exactly as before.
 7. No `/dev/fuse`, no `CAP_SYS_ADMIN`, no mount in the container.
 8. An unknown field on an exec request **throws** instead of being dropped.
+
+## Review findings — 2027-01-01, before implementation
+
+A deliberate adversarial pass over this document. Everything below was found by
+re-reading it against how the pieces actually behave, not by testing. Six of these
+would have produced a broken or unsafe first build.
+
+### Must fix before writing code
+
+**R1 — Accounts at build, homes at boot.** §1 says homes exist at build time, but a
+named volume at `/home/bots` is **mounted over them and empty on first use**. The
+homes must be created at **first boot** by the plugin, as the container's uid 0,
+then `chown`ed to each bot's uid. The *accounts* (passwd entries) are baked;
+the *homes* are created and repaired at boot. §1 conflated the two, and the
+acceptance test "home survives a restart" would have passed either way, hiding it.
+
+**R2 — uid assignment cannot be a hash.** A 64-slot pool with hash-derived uids
+collides with probability ~50% by the ninth bot: that is birthday arithmetic, not
+bad luck. Resolution: account *names* stay hash-derived (60 bits, collisions
+ignorable), but **uids are allocated** — scan existing homes for the highest used
+uid and take the next free one, recording both bot ID and uid in the home. The map
+stays derivable (GECOS + home scan) without a database, and allocation is
+collision-free. Pool exhaustion must fail **loudly** at boot, naming the operator
+action, never silently share a uid.
+
+**R3 — A bot's `ssh` would hang.** `ssh host` on a fresh host key asks
+`Are you sure you want to continue connecting?`, and a passphrase-protected key
+prompts too — in both cases the bot's command blocks until a timeout, and looks
+like a network fault. Required in every generated `~/.ssh/config`: `BatchMode yes`,
+`StrictHostKeyChecking accept-new`, and keys generated **without a passphrase**.
+An unattended client must fail fast, never prompt.
+
+**R4 — `spawn({ uid })` does not set `HOME`.** Changing the uid changes the
+credentials, not the environment. Inherited `HOME` would point the bot at another
+account's home, defeating the entire design — and `.bashrc`, `ssh`, `git` and
+`npm` all read `HOME`. The executor must set at least `HOME`, `USER`, `LOGNAME`
+and `TMPDIR` (per-bot, `$HOME/tmp`) alongside the uid. This is the single most
+dangerous omission in the plan, because everything appears to work while the bot
+reads the wrong home.
+
+**R5 — Reassignment can inherit credentials.** If a bot is deleted and its uid
+later assigned to a new bot, the new bot inherits the old home: **the old keys and
+`.ssh/config`**. The boot hook must verify the bot ID recorded in a home matches
+the assigning bot and, on mismatch, either refuse loudly or archive and re-create.
+Without this, "delete a bot" silently leaves a live credential in the pool.
+
+**R6 — Shared `/tmp`.** All bots share `/tmp` (mode 1777). A bot can write a file
+another bot's process will read, or a symlink it will follow. `TMPDIR=$HOME/tmp`
+reduces the blast radius; it does not remove the shared filesystem. Accept and
+document, or give each bot `PrivateTmp`-equivalent isolation, which a container
+cannot do per-process.
+
+### Should fix
+
+**R7 — Operator-only `accounts` command.** It lists bot IDs and public keys. That
+is not secret, but it is reconnaissance; gate it to operator authority, not to any
+bot that can run commands.
+
+**R8 — The uid base is baked into the image.** Rebuilding with a different base
+leaves existing homes owned by uids with no passwd entry. Document that the base
+is a migration boundary, and have the boot hook report orphaned homes rather than
+silently ignoring them.
+
+**R9 — Status-file schema is undefined.** §Storage depends on a host-written usage
+file; nothing specifies its format, its refresh interval or what happens when it is
+stale. Define: one line per uid, `uid used_bytes quota_bytes updated_at`, and treat
+a stale file (older than 3× the interval) as advisory with an explicit note, never
+as current truth.
+
+**R10 — `sftp -b` aborts on the first error and reports little.** The file tools
+must map its exit status and stderr to a usable error, and must not leave a
+half-written remote file that looks complete. Write to a temporary name and rename,
+or report partial state honestly.
+
+**R11 — Where does `~/.ssh/config` content come from?** The design shows an alias
+but never says who supplies it. It must be operator configuration (a host list,
+env or config key), with the plugin generating the block — otherwise bots have no
+alias and every host instruction in this document is theoretical.
+
+### Missing acceptance tests
+
+- **T9** — pool exhaustion: the 65th bot fails at boot with a clear message.
+- **T10** — `HOME` is the bot's own home inside a command run under its uid
+  (proven by `pwd` and by reading `$HOME/.bot-id`), not the container user's.
+- **T11** — a bot with a stale or absent status file reports `advisory`, never a
+  fabricated quota.
+- **T12** — reassignment: a home recorded for bot A, assigned to bot B, is refused
+  or archived, never adopted.
+- **T13** — `ssh host` with a passphrase-protected key **fails fast** rather than
+  hanging (regression guard for R3).
+- **T14** — the `accounts` command refuses a non-operator caller.
+
+### Deliberately not fixed
+
+- **Cross-granting** (open question 3) stays accepted: a bot with a shell on an
+  account can add another bot's key there. Attribution, not prevention, is our
+  lever.
+- **Kikx itself can read every home**, because it is uid 0 inside the namespace.
+  The isolation this design buys is **between bots**, not against Kikx. Stated
+  plainly so nobody believes otherwise.
 
 ## Open questions
 
