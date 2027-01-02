@@ -48,6 +48,28 @@ So the status tool does not exist, the boot hook does not exist, and the three i
 1. wire `accountNameFor` → `allocateUid` → `provisionHome` into a boot hook in `setup(provide)`, and register the status tool; or
 2. state in `index.mjs` that these three are a library awaiting the core identity seam, and make the omission deliberate rather than accidental.
 
+## Item 6 has since been closed
+
+Commit `532b090` on this branch wires what the finding above said was missing. The
+finding is kept verbatim so the record shows what was true when it was measured.
+
+| added | bytes | role |
+| --- | --- | --- |
+| `tools/status-tool.mjs` | 3,556 | read-only identity report: account name, uid, home, provisioned state, home-mode problems |
+| `lib/bootstrap-identity.mjs` | 3,994 | assign-then-provision, idempotent, degrades to a reported result |
+| `index.mjs` | 5,057 | registers BOTH tools and exposes `lifecycleHooks({onInit})` |
+
+`onInit` is the loader lifecycle name, and the loader runs it after every provide
+callback has fired — that is the boot hook the work order asked for.
+
+`npm test` is now **61 tests, 61 pass, 0 fail**. The negative control matters more
+than the green: in a scratch copy with the status-tool registration removed and
+`onInit` neutered, the suite drops to **53 pass / 8 fail**. The new assertions bite.
+
+Still true, and still not done here: real uids and `chown` need privilege, and the
+integration spec that would prove them still does not exist. The exec-time identity
+field is still the separate core seam.
+
 ## Stubbed, or deliberately absent in M1
 
 - **Real uids, `chown`, sshd:** the work order assigns these to an integration spec that skips unless it can prove privilege. **That file does not exist.** The surface is absent, not skipped — so `skipped 0` must not be read as "integration is covered".
