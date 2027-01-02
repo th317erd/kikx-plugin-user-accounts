@@ -20,12 +20,17 @@
 // has its own identity — or its own quota — when it does not.
 
 import { DiskUsageTool } from './tools/disk-tool.mjs';
+import { BotIdentityStatusTool } from './tools/status-tool.mjs';
+import { bootstrapIdentity } from './lib/bootstrap-identity.mjs';
 
 export const pluginName = 'user-accounts';
 
 export const HOMES_ROOT_ENV = 'KIKX_USER_ACCOUNTS_HOMES_ROOT';
 export const POOL_BASE_ENV = 'KIKX_USER_ACCOUNTS_UID_BASE';
 export const POOL_SIZE_ENV = 'KIKX_USER_ACCOUNTS_UID_COUNT';
+
+export const DISK_TOOL_NAME = 'kikx:user-accounts-disk';
+export const STATUS_TOOL_NAME = 'kikx:user-accounts-status';
 
 /**
  * Report which deployment mode this is. Host mode is not a failure: it is the open
@@ -48,7 +53,17 @@ export function deploymentMode({ env = process.env } = {}) {
   };
 }
 
+// Last boot outcome, kept so an operator can read what the last start actually did
+// rather than what it was supposed to do.
+let boot = null;
+
+export function lastBootResult() {
+  return boot;
+}
+
 export function setup(provide) {
+  const mode = deploymentMode();
+
   return provide(({ registry, readConfig } = {}) => {
     // Config is read per call, not at load, so an operator can point the plugin at a
     // different homes root or status file without restarting the process.
@@ -67,12 +82,43 @@ export function setup(provide) {
       }
     }
 
-    registry.registerTool('kikx:user-accounts-disk', ConfiguredDiskUsageTool);
-    return {
-      mode: deploymentMode(),
-      tools: ['kikx:user-accounts-disk'],
-    };
+    class ConfiguredIdentityStatusTool extends BotIdentityStatusTool {
+      constructor(context = {}) {
+        super({ ...context, mode });
+      }
+    }
+
+    registry.registerTool(DISK_TOOL_NAME, ConfiguredDiskUsageTool);
+    registry.registerTool(STATUS_TOOL_NAME, ConfiguredIdentityStatusTool);
+    return { mode, tools: [DISK_TOOL_NAME, STATUS_TOOL_NAME] };
   });
 }
 
-export default { pluginName, setup };
+/**
+ * The boot hook item 6 asks for: "a boot hook that assigns and provisions".
+ *
+ * The loader's lifecycle contract is `onInit`, which runs after every provide
+ * callback for this plugin has fired — so the registry is complete and the identity
+ * work has a stable starting point. Assignment is idempotent: a restart never moves a
+ * bot to a new uid, and a home recorded for a different bot is refused rather than
+ * adopted.
+ *
+ * It reports and never takes the host down. A full pool, a conflicting home, or a
+ * home it may not create is an operator problem to read, not a reason to refuse to
+ * boot. Programming errors still throw so they are not mistaken for degrade paths.
+ */
+export function lifecycleHooks({ mode: overrideMode, env = process.env, botID, hosts = [], dependencies = {} } = {}) {
+  const resolvedMode = overrideMode || deploymentMode({ env });
+  return {
+    async onInit() {
+      boot = await bootstrapIdentity({ mode: resolvedMode, env, botID, hosts, dependencies });
+      if (boot && boot.ok === false && typeof console !== 'undefined' && console.warn)
+        console.warn(
+          `user-accounts: identity not usable — ${boot.reason}` + (boot.detail ? `: ${boot.detail}` : ''),
+        );
+      return boot;
+    },
+  };
+}
+
+export default { pluginName, setup, lifecycleHooks, lastBootResult };
